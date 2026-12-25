@@ -48,3 +48,11 @@ Ejecutar (desde `pruebas/modulo0`):
 
 - Lista creada desde el PC (`icloud reminders lists "Prueba Ludux PC" --create`): **aparece en el iPhone**.
 - Pendiente: recordatorios en ambos sentidos, sección creada desde el PC, mover, borrar y revisar al día siguiente.
+
+### Operaciones desde el PC (comprobadas contra el servidor)
+
+- Crear, editar, completar y borrar recordatorios: correcto.
+- Crear secciones y colocar recordatorios en ellas (`secciones/src/bin/escribir.rs`): correcto en el servidor.
+- El identificador de lista, sección y recordatorio lo genera el PC y se conserva: sirve para no duplicar al reintentar.
+- **Sin confirmar en el iPhone:** las secciones y la colocación. Si el contador de `ResolutionTokenMap` fuera bajo, el servidor acepta y el iPhone lo descarta.
+- Pendiente: revisar al día siguiente; el orden de columnas (`SectionIDsOrderingAsData`) no se escribe todavía.
