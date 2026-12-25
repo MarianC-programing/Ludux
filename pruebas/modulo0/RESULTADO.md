@@ -54,5 +54,5 @@ Ejecutar (desde `pruebas/modulo0`):
 - Crear, editar, completar y borrar recordatorios: correcto.
 - Crear secciones y colocar recordatorios en ellas (`secciones/src/bin/escribir.rs`): correcto en el servidor.
 - El identificador de lista, sección y recordatorio lo genera el PC y se conserva: sirve para no duplicar al reintentar.
-- **Sin confirmar en el iPhone:** las secciones y la colocación. Si el contador de `ResolutionTokenMap` fuera bajo, el servidor acepta y el iPhone lo descarta.
+- **Confirmado en el iPhone (25 de diciembre):** las secciones creadas desde el PC y la colocación se ven bien.
 - Pendiente: revisar al día siguiente; el orden de columnas (`SectionIDsOrderingAsData`) no se escribe todavía.
