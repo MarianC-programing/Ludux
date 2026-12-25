@@ -1,0 +1,15 @@
+[package]
+name = "secciones"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+icloud-api = { path = "../../terceros/icloud-cli/crates/icloud-api" }
+reqwest = "0.12"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+base64 = "0.22"
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+
+[workspace]
