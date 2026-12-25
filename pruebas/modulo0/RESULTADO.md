@@ -43,3 +43,8 @@ Ejecutar (desde `pruebas/modulo0`):
 - La tarea con fecha trae además un registro `Alarm`.
 - Una lista nueva puede no traer `SectionIDsOrderingAsData`: las secciones se buscan por `ListSection.List`. Su orden queda sin confirmar.
 - `secciones/src/bin/detalle.rs` vuelca los registros de una lista de prueba.
+
+## Módulo 0b: primera escritura (25 de diciembre de 2026)
+
+- Lista creada desde el PC (`icloud reminders lists "Prueba Ludux PC" --create`): **aparece en el iPhone**.
+- Pendiente: recordatorios en ambos sentidos, sección creada desde el PC, mover, borrar y revisar al día siguiente.
