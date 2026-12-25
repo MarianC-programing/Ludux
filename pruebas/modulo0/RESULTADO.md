@@ -1,0 +1,37 @@
+# Módulo 0: prueba de iCloud (24 de diciembre de 2026)
+
+Biblioteca: icloud-cli, commit b8a6762 (MIT), con `icloud-cli.patch`.
+
+## Funciona
+- Inicio de sesión con código por SMS.
+- Secretos de sesión en el llavero de GNOME.
+- Lectura de listas y recordatorios.
+
+## Arreglos que hicieron falta
+1. Apple responde 409 aunque el código sea válido (parche).
+2. El llavero no estaba activado al compilar (parche).
+3. Hay que crear `~/.local/share/icloud-cli` antes de sincronizar.
+
+## Pendiente
+- Confirmar que lo leído coincide con el iPhone.
+- Secciones: la biblioteca no las lee.
+- Subtareas, repeticiones, listas compartidas, cambios sin conexión, sesión caducada y varios días de uso.
+
+## Secciones (sonda propia: `secciones/`, solo lectura)
+
+Se leen. Dónde vive cada dato en CloudKit (contenedor `com.apple.reminders`, zona `Reminders`):
+
+| Dato | Origen |
+| --- | --- |
+| Nombre de la sección | registro `ListSection`, campo `DisplayName` |
+| Sección borrada | campo `Deleted` = 1 |
+| Orden de columnas | archivo JSON de `List.SectionIDsOrderingAsData` |
+| Recordatorio en cada sección | archivo JSON de `List.MembershipsOfRemindersInSectionsAsData` |
+
+- Una sección borrada (`Deleted` = 1) puede seguir en el archivo de orden: no se muestra. Confirmado contra el iPhone.
+- El conteo por sección sale del archivo de pertenencias; puede incluir completados o borrados.
+
+Ejecutar (desde `pruebas/modulo0`):
+
+    cargo build --release --manifest-path secciones/Cargo.toml --target-dir ../terceros/icloud-cli/target
+    ../terceros/icloud-cli/target/release/secciones
