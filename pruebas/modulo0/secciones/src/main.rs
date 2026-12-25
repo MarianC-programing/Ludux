@@ -10,6 +10,9 @@ const KEYS: &[&str] = &[
     "DisplayName",
     "CanonicalName",
     "List",
+    "Reminder",
+    "Frequency",
+    "Interval",
     "SectionIDsOrderingAsData",
     "MembershipsOfRemindersInSectionsAsData",
 ];
@@ -32,7 +35,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let owner = ck.get_owner_id().await?;
     let mut token = None;
     let records = ck
-        .sync_zone_changes(&mut token, KEYS, Some(&["List", "ListSection"]), &owner)
+        .sync_zone_changes(&mut token, KEYS, Some(&["List", "ListSection", "RecurrenceRule"]), &owner)
         .await?;
 
     let alive = |r: &&Value| {
@@ -98,6 +101,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let title = &sections[id];
             println!("  - {title}: {count} recordatorios");
         }
+    }
+    println!("\nrepeticiones:");
+    for r in records.iter().filter(alive).filter(|r| r["recordType"] == "RecurrenceRule") {
+        let f = &r["fields"];
+        // solo "semanal" esta comprobado contra el iPhone; el resto sigue el orden de EventKit
+        let every = match f["Frequency"]["value"].as_i64() {
+            Some(0) => "dias",
+            Some(1) => "semanas",
+            Some(2) => "meses",
+            Some(3) => "anos",
+            _ => "(desconocido)",
+        };
+        let n = f["Interval"]["value"].as_i64().unwrap_or(1);
+        let id = f["Reminder"]["value"]["recordName"].as_str().unwrap_or("?");
+        println!("  - {id}: cada {n} {every}");
     }
     Ok(())
 }
