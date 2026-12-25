@@ -35,3 +35,11 @@ Ejecutar (desde `pruebas/modulo0`):
 
     cargo build --release --manifest-path secciones/Cargo.toml --target-dir ../terceros/icloud-cli/target
     ../terceros/icloud-cli/target/release/secciones
+
+## Lista de prueba creada en el iPhone (25 de diciembre de 2026)
+
+- Subtareas: se leen (`Reminder.ParentReminder`).
+- Repetición: registro `RecurrenceRule` (`Frequency` = 1 en una tarea semanal, `Interval` = 1), enlazado por `Reminder.RecurrenceRuleIDs`. icloud-cli no lo lee; hay que programarlo.
+- La tarea con fecha trae además un registro `Alarm`.
+- Una lista nueva puede no traer `SectionIDsOrderingAsData`: las secciones se buscan por `ListSection.List`. Su orden queda sin confirmar.
+- `secciones/src/bin/detalle.rs` vuelca los registros de una lista de prueba.

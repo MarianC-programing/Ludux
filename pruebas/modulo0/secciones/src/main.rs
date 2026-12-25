@@ -9,6 +9,7 @@ const KEYS: &[&str] = &[
     "Deleted",
     "DisplayName",
     "CanonicalName",
+    "List",
     "SectionIDsOrderingAsData",
     "MembershipsOfRemindersInSectionsAsData",
 ];
@@ -46,6 +47,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     println!("secciones encontradas: {}", sections.len());
+    // las listas nuevas no traen archivo de orden: hay que saber de que lista es cada seccion
+    let owners: Vec<(String, String)> = records
+        .iter()
+        .filter(alive)
+        .filter(|r| r["recordType"] == "ListSection")
+        .filter_map(|r| {
+            let id = r["recordName"].as_str()?.rsplit('/').next()?.to_string();
+            let list = r["fields"]["List"]["value"]["recordName"].as_str()?.to_string();
+            Some((id, list))
+        })
+        .collect();
 
     for r in records.iter().filter(alive).filter(|r| r["recordType"] == "List") {
         let f = &r["fields"];
@@ -69,7 +81,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|a| a.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
         // una seccion borrada puede seguir en el archivo de orden
-        let ids: Vec<&str> = ids.into_iter().filter(|id| sections.contains_key(*id)).collect();
+        let mut ids: Vec<&str> = ids.into_iter().filter(|id| sections.contains_key(*id)).collect();
+        // las que no estan en el orden van al final
+        for (id, list) in &owners {
+            if r["recordName"] == list.as_str() && sections.contains_key(id) && !ids.contains(&id.as_str()) {
+                ids.push(id);
+            }
+        }
         println!("\nLista: {name} ({} secciones)", ids.len());
         for id in ids {
             let count = members
