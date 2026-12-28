@@ -1,0 +1,10 @@
+[package]
+name = "ludux"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ludux-core = { path = "../ludux-core" }
+gtk = { package = "gtk4", version = "0.9", features = ["v4_16"] }
+adw = { package = "libadwaita", version = "0.7", features = ["v1_6"] }
+serde_json = "1"

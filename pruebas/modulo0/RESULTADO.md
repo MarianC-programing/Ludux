@@ -56,3 +56,7 @@ Ejecutar (desde `pruebas/modulo0`):
 - El identificador de lista, sección y recordatorio lo genera el PC y se conserva: sirve para no duplicar al reintentar.
 - **Confirmado en el iPhone (25 de diciembre):** las secciones creadas desde el PC y la colocación se ven bien.
 - Pendiente: revisar al día siguiente; el orden de columnas (`SectionIDsOrderingAsData`) no se escribe todavía.
+
+## Revisión días después (28 de diciembre)
+
+Las listas de prueba y sus secciones siguen igual.

@@ -73,3 +73,31 @@ fn survives_reopen_with_1000_reminders() {
     drop(s);
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn import_keeps_view_and_refuses_with_pending_changes() {
+    use view::{RemoteItem, Snapshot};
+    let item = |id: &str, parent: Option<&str>| RemoteItem {
+        id: id.into(),
+        list: "L".into(),
+        section: Some("S".into()),
+        parent: parent.map(Into::into),
+        title: id.into(),
+        ..Default::default()
+    };
+    let snap = Snapshot {
+        lists: vec![("L".into(), "Lista".into())],
+        sections: vec![("S".into(), "L".into(), "A".into())],
+        items: vec![item("hijo", Some("padre")), item("padre", None)],
+    };
+    let mut s = Store::memory().unwrap();
+    s.import(&snap).unwrap();
+    let list = s.lists().unwrap()[0].id;
+    s.set_board_view(list, true).unwrap();
+    s.import(&snap).unwrap();
+    assert!(s.lists().unwrap()[0].board);
+    let items = s.items().unwrap();
+    assert_eq!(items[0].parent_id, Some(items[1].id));
+    s.create_list("local").unwrap();
+    assert!(s.import(&snap).is_err());
+}
