@@ -1,0 +1,75 @@
+use super::*;
+
+fn setup() -> (Store, i64, i64) {
+    let mut s = Store::memory().unwrap();
+    let list = s.create_list("Prueba").unwrap();
+    let id = s.create_reminder(list, "uno").unwrap();
+    (s, list, id)
+}
+
+#[test]
+fn create_edit_complete_delete_are_queued() {
+    let (mut s, _, id) = setup();
+    s.rename_reminder(id, "dos").unwrap();
+    s.set_completed(id, true).unwrap();
+    assert_eq!(s.smart(Smart::Completed).unwrap()[0].title, "dos");
+    s.delete_reminder(id).unwrap();
+    assert!(s.smart(Smart::Completed).unwrap().is_empty());
+    let ops: Vec<String> = s.pending().unwrap().into_iter().map(|(_, op)| op).collect();
+    assert_eq!(ops, ["create", "create", "update", "update", "delete"]);
+}
+
+#[test]
+fn deleting_a_section_keeps_its_reminders() {
+    let (mut s, list, id) = setup();
+    let sec = s.create_section(list, "A").unwrap();
+    s.move_to_section(id, Some(sec)).unwrap();
+    s.delete_section(sec).unwrap();
+    assert_eq!(s.smart(Smart::All).unwrap()[0].section_id, None);
+}
+
+#[test]
+fn cannot_move_to_a_section_of_another_list() {
+    let (mut s, _, id) = setup();
+    let other = s.create_list("Otra").unwrap();
+    let sec = s.create_section(other, "B").unwrap();
+    let before = s.pending().unwrap().len();
+    assert!(s.move_to_section(id, Some(sec)).is_err());
+    assert_eq!(s.pending().unwrap().len(), before);
+}
+
+#[test]
+fn today_includes_overdue_and_flagged_filters() {
+    let (mut s, list, id) = setup();
+    let later = s.create_reminder(list, "luego").unwrap();
+    s.set_due_date(id, Some("2026-12-20")).unwrap();
+    s.set_due_time(later, 2_000_000_000, "America/Panama")
+        .unwrap();
+    let today = s
+        .smart(Smart::Today {
+            date: "2026-12-25",
+            end_utc: 1_798_261_200,
+        })
+        .unwrap();
+    assert_eq!(today.iter().map(|r| r.id).collect::<Vec<_>>(), [id]);
+    assert_eq!(s.smart(Smart::Scheduled).unwrap().len(), 2);
+    s.set_flagged(later, true).unwrap();
+    assert_eq!(s.smart(Smart::Flagged).unwrap()[0].id, later);
+}
+
+#[test]
+fn survives_reopen_with_1000_reminders() {
+    let path = std::env::temp_dir().join(format!("ludux-test-{}.db", std::process::id()));
+    {
+        let mut s = Store::open(&path).unwrap();
+        let list = s.create_list("Carga").unwrap();
+        for i in 0..1000 {
+            s.create_reminder(list, &format!("r{i}")).unwrap();
+        }
+    }
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.smart(Smart::All).unwrap().len(), 1000);
+    assert_eq!(s.pending().unwrap().len(), 1001);
+    drop(s);
+    std::fs::remove_file(path).unwrap();
+}

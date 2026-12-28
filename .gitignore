@@ -1,0 +1,6 @@
+target/
+pruebas/terceros/
+*.session
+*cookies*
+*.db
+.env
