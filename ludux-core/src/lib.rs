@@ -1,5 +1,6 @@
 //! Nucleo de Ludux: datos locales. Cada cambio se anota en la cola en la misma transaccion.
 pub mod merge;
+pub mod view;
 
 use rusqlite::{params, Connection, Transaction};
 use std::path::Path;
