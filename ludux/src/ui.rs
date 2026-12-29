@@ -18,8 +18,7 @@ enum Page {
 struct Ui {
     store: RefCell<Store>,
     page: Cell<Page>,
-    pages: RefCell<Vec<Page>>,
-    sidebar: gtk::ListBox,
+    sidebar: gtk::Box,
     content: gtk::ScrolledWindow,
     title: adw::WindowTitle,
     board: gtk::ToggleButton,
@@ -108,28 +107,7 @@ fn render(ui: &Ui) {
         return;
     };
     let page = ui.page.get();
-    let today = glib::DateTime::now_local()
-        .and_then(|n| n.format("%Y-%m-%d"))
-        .map(String::from)
-        .unwrap_or_default();
-    let is_today = |i: &Item| {
-        let timed = i
-            .due_utc
-            .and_then(|u| glib::DateTime::from_unix_local(u).ok())
-            .and_then(|d| d.format("%Y-%m-%d").ok());
-        i.due_date.as_deref().is_some_and(|d| d <= today.as_str())
-            || timed.is_some_and(|d| d.as_str() <= today.as_str())
-    };
-    let shown: Vec<&Item> = items
-        .iter()
-        .filter(|i| match page {
-            Page::Today => !i.completed && is_today(i),
-            Page::Scheduled => !i.completed && (i.due_date.is_some() || i.due_utc.is_some()),
-            Page::All => !i.completed,
-            Page::Completed => i.completed,
-            Page::List(id) => !i.completed && i.list_id == id,
-        })
-        .collect();
+    let shown: Vec<&Item> = items.iter().filter(|i| on_page(page, i)).collect();
 
     let current = lists.iter().find(|l| page == Page::List(l.id));
     ui.title.set_title(match page {
@@ -232,32 +210,155 @@ fn render(ui: &Ui) {
     }
 }
 
-fn fill_sidebar(ui: &Ui) {
-    ui.sidebar.remove_all();
-    let mut entries = vec![
-        (Page::Today, "Hoy".to_string()),
-        (Page::Scheduled, "Programados".to_string()),
-        (Page::All, "Todos".to_string()),
-        (Page::Completed, "Completados".to_string()),
-    ];
-    entries.extend(
-        ui.store
-            .borrow()
-            .lists()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|l| (Page::List(l.id), l.name)),
-    );
-    for (_, name) in &entries {
-        let label = gtk::Label::builder()
-            .label(name)
-            .xalign(0.0)
-            .margin_top(8)
-            .margin_bottom(8)
-            .build();
-        ui.sidebar.append(&label);
+const STYLE: &str = "
+.dot { border-radius: 999px; padding: 6px; color: white; }
+.c0 { background: #7c5cd6; } .c1 { background: #3b7ddd; } .c2 { background: #e0842c; }
+.c3 { background: #2f9e6e; } .c4 { background: #d0506e; } .c5 { background: #b59a1f; }
+.smart { padding: 10px; border-radius: 14px; }
+.smart:checked { background: alpha(#7c5cd6, 0.45); }
+.count { font-size: 1.5em; font-weight: bold; }
+.mine { padding: 6px 8px; font-weight: normal; }
+.mine:checked { background: alpha(#7c5cd6, 0.45); }
+";
+
+fn dot(icon: &str, color: usize) -> gtk::Image {
+    let image = gtk::Image::from_icon_name(icon);
+    image.add_css_class("dot");
+    image.add_css_class(&format!("c{}", color % 6));
+    image.set_halign(gtk::Align::Start);
+    image
+}
+
+/// Boton de la barra que abre una pagina; todos forman un solo grupo.
+fn entry(
+    ui: &Rc<Ui>,
+    page: Page,
+    child: &gtk::Box,
+    class: &str,
+    group: &mut Option<gtk::ToggleButton>,
+) -> gtk::ToggleButton {
+    let button = gtk::ToggleButton::builder().child(child).build();
+    button.add_css_class(class);
+    if class == "mine" {
+        button.add_css_class("flat");
     }
-    *ui.pages.borrow_mut() = entries.into_iter().map(|e| e.0).collect();
+    match group {
+        Some(first) => button.set_group(Some(first)),
+        None => *group = Some(button.clone()),
+    }
+    button.set_active(ui.page.get() == page);
+    let ui = ui.clone();
+    button.connect_clicked(move |_| {
+        ui.page.set(page);
+        render(&ui);
+    });
+    button
+}
+
+fn fill_sidebar(ui: &Rc<Ui>) {
+    while let Some(child) = ui.sidebar.first_child() {
+        ui.sidebar.remove(&child);
+    }
+    let (lists, items) = {
+        let store = ui.store.borrow();
+        (
+            store.lists().unwrap_or_default(),
+            store.items().unwrap_or_default(),
+        )
+    };
+    let mut group = None;
+    let grid = gtk::Grid::builder()
+        .row_spacing(8)
+        .column_spacing(8)
+        .column_homogeneous(true)
+        .build();
+    let smart = [
+        (Page::Today, "Hoy", "x-office-calendar-symbolic", 1),
+        (Page::Scheduled, "Programados", "alarm-symbolic", 4),
+        (Page::All, "Todos", "view-list-bullet-symbolic", 0),
+        (Page::Completed, "Completados", "object-select-symbolic", 3),
+    ];
+    for (n, (page, name, icon, color)) in smart.into_iter().enumerate() {
+        let card = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        top.append(&dot(icon, color));
+        let count = items
+            .iter()
+            .filter(|i| on_page(page, i))
+            .count()
+            .to_string();
+        let number = gtk::Label::builder()
+            .label(count)
+            .hexpand(true)
+            .xalign(1.0)
+            .build();
+        number.add_css_class("count");
+        top.append(&number);
+        card.append(&top);
+        card.append(&gtk::Label::builder().label(name).xalign(0.0).build());
+        grid.attach(
+            &entry(ui, page, &card, "smart", &mut group),
+            (n % 2) as i32,
+            (n / 2) as i32,
+            1,
+            1,
+        );
+    }
+    ui.sidebar.append(&grid);
+    let heading = gtk::Label::builder()
+        .label("Mis listas")
+        .xalign(0.0)
+        .margin_top(14)
+        .margin_bottom(4)
+        .build();
+    heading.add_css_class("heading");
+    ui.sidebar.append(&heading);
+    for (n, list) in lists.into_iter().enumerate() {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        row.append(&dot("view-list-bullet-symbolic", n));
+        row.append(
+            &gtk::Label::builder()
+                .label(&list.name)
+                .xalign(0.0)
+                .hexpand(true)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .build(),
+        );
+        let page = Page::List(list.id);
+        let count = items
+            .iter()
+            .filter(|i| on_page(page, i))
+            .count()
+            .to_string();
+        let number = gtk::Label::new(Some(&count));
+        number.add_css_class("dim-label");
+        row.append(&number);
+        ui.sidebar
+            .append(&entry(ui, page, &row, "mine", &mut group));
+    }
+}
+
+/// Indica si un recordatorio se ve en una pagina.
+fn on_page(page: Page, i: &Item) -> bool {
+    let now = glib::DateTime::now_local().ok();
+    let day = |d: &glib::DateTime| d.format("%Y-%m-%d").map(String::from).ok();
+    let today = now.as_ref().and_then(day).unwrap_or_default();
+    let is_today = || {
+        let timed = i
+            .due_utc
+            .and_then(|u| glib::DateTime::from_unix_local(u).ok())
+            .as_ref()
+            .and_then(day);
+        i.due_date.as_deref().is_some_and(|d| d <= today.as_str())
+            || timed.is_some_and(|d| d <= today)
+    };
+    match page {
+        Page::Today => !i.completed && is_today(),
+        Page::Scheduled => !i.completed && (i.due_date.is_some() || i.due_utc.is_some()),
+        Page::All => !i.completed,
+        Page::Completed => i.completed,
+        Page::List(id) => !i.completed && i.list_id == id,
+    }
 }
 
 pub fn window(app: &adw::Application) {
@@ -268,13 +369,23 @@ pub fn window(app: &adw::Application) {
     let ui = Rc::new(Ui {
         store: RefCell::new(store),
         page: Cell::new(Page::All),
-        pages: RefCell::default(),
-        sidebar: gtk::ListBox::new(),
+        sidebar: gtk::Box::new(gtk::Orientation::Vertical, 2),
         content: gtk::ScrolledWindow::new(),
         title: adw::WindowTitle::new("Todos", ""),
         board: gtk::ToggleButton::builder().label("Tablero").build(),
     });
-    ui.sidebar.add_css_class("navigation-sidebar");
+    ui.sidebar.set_margin_start(10);
+    ui.sidebar.set_margin_end(10);
+    ui.sidebar.set_margin_bottom(10);
+    let css = gtk::CssProvider::new();
+    css.load_from_string(STYLE);
+    if let Some(display) = gtk::gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &css,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
 
     let refresh = gtk::Button::from_icon_name("view-refresh-symbolic");
     refresh.set_tooltip_text(Some("Traer cambios de iCloud"));
@@ -294,18 +405,10 @@ pub fn window(app: &adw::Application) {
         &gtk::ScrolledWindow::builder().child(&ui.sidebar).build(),
     ));
     let split = adw::NavigationSplitView::new();
+    split.set_min_sidebar_width(270.0);
     split.set_sidebar(Some(&adw::NavigationPage::new(&side, "Ludux")));
     split.set_content(Some(&adw::NavigationPage::new(&main, "Recordatorios")));
 
-    let state = ui.clone();
-    ui.sidebar.connect_row_selected(move |_, row| {
-        let Some(row) = row else { return };
-        let Some(page) = state.pages.borrow().get(row.index() as usize).copied() else {
-            return;
-        };
-        state.page.set(page);
-        render(&state);
-    });
     let state = ui.clone();
     ui.board.connect_clicked(move |button| {
         if let Page::List(id) = state.page.get() {
