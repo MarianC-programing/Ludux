@@ -7,6 +7,8 @@ pub struct List {
     pub id: i64,
     pub name: String,
     pub board: bool,
+    pub color: Option<String>,
+    pub emblem: Option<String>,
 }
 
 pub struct Item {
@@ -27,6 +29,8 @@ pub struct Snapshot {
     /// (id, lista, nombre) en orden de columnas
     pub sections: Vec<(String, String, String)>,
     pub items: Vec<RemoteItem>,
+    /// (lista, color, emblema)
+    pub styles: Vec<(String, Option<String>, Option<String>)>,
 }
 
 #[derive(Default)]
@@ -81,6 +85,13 @@ impl Store {
                 )?;
                 items.insert(i.id.as_str(), tx.last_insert_rowid());
             }
+            tx.execute("DELETE FROM list_styles", [])?;
+            for (list, color, emblem) in &snap.styles {
+                tx.execute(
+                    "INSERT OR REPLACE INTO list_styles (remote_id, color, emblem) VALUES (?1, ?2, ?3)",
+                    params![list, color, emblem],
+                )?;
+            }
             // los padres se enlazan cuando ya existen todos
             for i in &snap.items {
                 if let (Some(child), Some(parent)) =
@@ -96,12 +107,17 @@ impl Store {
     pub fn lists(&self) -> Result<Vec<List>> {
         let mut stmt = self
             .db
-            .prepare("SELECT id, name, view FROM lists ORDER BY name COLLATE NOCASE")?;
+            .prepare(
+            "SELECT id, name, view, color, emblem FROM lists LEFT JOIN list_styles USING (remote_id)
+             ORDER BY name COLLATE NOCASE",
+        )?;
         let rows = stmt.query_map([], |r| {
             Ok(List {
                 id: r.get(0)?,
                 name: r.get(1)?,
                 board: r.get::<_, String>(2)? == "board",
+                color: r.get(3)?,
+                emblem: r.get(4)?,
             })
         })?;
         rows.collect()

@@ -14,14 +14,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let session = load_session(&default_session_path(), SecretsBackend::Keychain)?;
     let ck = CloudKitClient::new(session, "com.apple.reminders", "Reminders")?;
     let owner = ck.get_owner_id().await?;
-    let keys = ["DisplayName", "Deleted", "List", "SectionIDsOrderingAsData", "MembershipsOfRemindersInSectionsAsData"];
+    let keys = ["DisplayName", "Deleted", "List", "SectionIDsOrderingAsData", "MembershipsOfRemindersInSectionsAsData", "Color", "BadgeEmblem"];
     let records = ck.sync_zone_changes(&mut None, &keys, Some(&["List", "ListSection"]), &owner).await?;
     let alive = |r: &&Value| r["deleted"] != true && r["fields"]["Deleted"]["value"] != 1;
 
     let mut sections = Vec::new();
     let mut members = Map::new();
+    let mut styles = Map::new();
     for list in records.iter().filter(alive).filter(|r| r["recordType"] == "List") {
         let f = &list["fields"];
+        if let Some(id) = list["recordName"].as_str() {
+            styles.insert(id.into(), json!({"color": f["Color"]["value"], "emblem": f["BadgeEmblem"]["value"]}));
+        }
         let mut mine: Vec<(String, Value)> = records
             .iter()
             .filter(alive)
@@ -45,6 +49,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    println!("{}", json!({"sections": sections, "members": members}));
+    println!("{}", json!({"sections": sections, "members": members, "styles": styles}));
     Ok(())
 }

@@ -32,3 +32,10 @@ CREATE TABLE IF NOT EXISTS conflicts (
     id INTEGER PRIMARY KEY,
     reminder_id INTEGER NOT NULL REFERENCES reminders(id) ON DELETE CASCADE,
     field TEXT NOT NULL, base TEXT, remote TEXT, local TEXT, at INTEGER NOT NULL);
+
+-- color y emblema de cada lista segun iCloud
+CREATE TABLE IF NOT EXISTS list_styles (
+    remote_id TEXT PRIMARY KEY,
+    color TEXT,
+    emblem TEXT
+);

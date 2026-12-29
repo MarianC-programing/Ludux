@@ -22,6 +22,33 @@ struct Ui {
     content: gtk::ScrolledWindow,
     title: adw::WindowTitle,
     board: gtk::ToggleButton,
+    css: gtk::CssProvider,
+}
+
+const PURPLE: &str = "7c5cd6";
+
+/// Color de la lista como «rrggbb»; solo hexadecimal, porque acaba en CSS.
+fn hex(color: Option<&str>) -> String {
+    color
+        .and_then(|c| c.strip_prefix('#'))
+        .filter(|c| c.len() == 6 && c.bytes().all(|b| b.is_ascii_hexdigit()))
+        .unwrap_or(PURPLE)
+        .to_ascii_lowercase()
+}
+
+/// Icono propio segun la familia del emblema de iCloud.
+fn emblem_icon(emblem: Option<&str>) -> &'static str {
+    let family = emblem
+        .unwrap_or_default()
+        .trim_end_matches(char::is_numeric);
+    match family {
+        "nature" => "ludux-hoja-symbolic",
+        "location" => "ludux-pin-symbolic",
+        "bookmarks" => "ludux-marcador-symbolic",
+        "work" => "ludux-maletin-symbolic",
+        "education" => "ludux-gorro-symbolic",
+        _ => "view-list-bullet-symbolic",
+    }
 }
 
 fn due_text(i: &Item) -> Option<String> {
@@ -33,17 +60,17 @@ fn due_text(i: &Item) -> Option<String> {
 }
 
 /// Tarjeta o fila de un recordatorio.
-fn row(i: &Item, color: usize) -> gtk::Box {
-    let out = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    out.set_margin_top(9);
-    out.set_margin_bottom(9);
+fn row(i: &Item, color: &str) -> gtk::Box {
+    let out = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+    out.set_margin_top(14);
+    out.set_margin_bottom(14);
     out.set_margin_start(if i.parent_id.is_some() { 36 } else { 8 });
     out.set_margin_end(8);
     let check = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     check.add_css_class("check");
     if i.completed {
         check.add_css_class("done");
-        check.add_css_class(&format!("c{}", color % 6));
+        check.add_css_class(&format!("c{color}"));
         let tick = gtk::Image::from_icon_name("object-select-symbolic");
         tick.set_pixel_size(12);
         tick.set_hexpand(true);
@@ -85,7 +112,7 @@ fn ordered<'a>(items: &[&'a Item]) -> Vec<&'a Item> {
     out
 }
 
-fn card_list(items: &[&Item], color: usize, boxed: bool) -> gtk::ListBox {
+fn card_list(items: &[&Item], color: &str, boxed: bool) -> gtk::ListBox {
     let list = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .valign(gtk::Align::Start)
@@ -107,8 +134,8 @@ fn render(ui: &Ui) {
     let shown: Vec<&Item> = items.iter().filter(|i| on_page(page, i)).collect();
 
     let current = lists.iter().find(|l| page == Page::List(l.id));
-    let color_of = |id: i64| lists.iter().position(|l| l.id == id).unwrap_or(0);
-    let color = current.map_or(0, |l| color_of(l.id));
+    let color = hex(current.and_then(|l| l.color.as_deref()));
+    let color = color.as_str();
     let title = match page {
         Page::Today => "Hoy",
         Page::Scheduled => "Programados",
@@ -125,7 +152,7 @@ fn render(ui: &Ui) {
         .margin_bottom(8)
         .build();
     big.add_css_class("bigtitle");
-    big.add_css_class(&format!("t{}", color % 6));
+    big.add_css_class(&format!("t{color}"));
     let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
     frame.append(&big);
     ui.board.set_visible(current.is_some());
@@ -211,9 +238,11 @@ fn render(ui: &Ui) {
                         .collect();
                     if !mine.is_empty() {
                         let name = heading(&list.name);
-                        name.add_css_class(&format!("t{}", color_of(list.id) % 6));
+                        let color = hex(list.color.as_deref());
+                        name.add_css_class(&format!("t{color}"));
+                        name.set_margin_top(14);
                         body.append(&name);
-                        body.append(&card_list(&mine, color_of(list.id), false));
+                        body.append(&card_list(&mine, &color, false));
                     }
                 }
             }
@@ -224,17 +253,13 @@ fn render(ui: &Ui) {
 }
 
 const STYLE: &str = "
-.dot { border-radius: 999px; padding: 7px; color: white; }
-.c0 { background: #7c5cd6; } .c1 { background: #2f86eb; } .c2 { background: #f08c1f; }
-.c3 { background: #2eae68; } .c4 { background: #e2486b; } .c5 { background: #d6ad12; }
-.t0 { color: #9474e8; } .t1 { color: #2f86eb; } .t2 { color: #f08c1f; }
-.t3 { color: #2eae68; } .t4 { color: #e2486b; } .t5 { color: #c49d0c; }
+.dot { border-radius: 999px; padding: 8px; color: white; }
 .bigtitle { font-size: 2.1em; font-weight: 800; }
-.smart { padding: 10px 12px; border-radius: 14px; background: @card_bg_color; box-shadow: 0 1px 2px alpha(black, 0.12); }
+.smart { padding: 12px 14px; border-radius: 14px; background: @card_bg_color; box-shadow: 0 1px 2px alpha(black, 0.12); }
 .smart:checked { background: alpha(#7c5cd6, 0.35); }
 .smart .name { font-weight: 700; opacity: 0.6; }
 .count { font-size: 1.8em; font-weight: 800; }
-.mine { padding: 9px 12px; font-weight: normal; border-radius: 0; }
+.mine { padding: 12px 14px; font-weight: normal; border-radius: 0; }
 .mine:checked { background: alpha(currentColor, 0.14); }
 .group { border-radius: 14px; }
 .check { min-width: 20px; min-height: 20px; border-radius: 999px; border: 2px solid alpha(currentColor, 0.3); }
@@ -243,10 +268,18 @@ list.plain { background: transparent; }
 list.plain > row { border-bottom: 1px solid alpha(currentColor, 0.1); }
 ";
 
-fn dot(icon: &str, color: usize) -> gtk::Image {
+/// Reglas de color para los circulos (c) y los textos (t).
+fn palette(colors: impl IntoIterator<Item = String>) -> String {
+    colors
+        .into_iter()
+        .map(|c| format!(".c{c} {{ background: #{c}; }} .t{c} {{ color: #{c}; }}\n"))
+        .collect()
+}
+
+fn dot(icon: &str, color: &str) -> gtk::Image {
     let image = gtk::Image::from_icon_name(icon);
     image.add_css_class("dot");
-    image.add_css_class(&format!("c{}", color % 6));
+    image.add_css_class(&format!("c{color}"));
     image.set_halign(gtk::Align::Start);
     image
 }
@@ -288,17 +321,43 @@ fn fill_sidebar(ui: &Rc<Ui>) {
             store.items().unwrap_or_default(),
         )
     };
+    let smart_colors = ["2f86eb", "e2486b", PURPLE, "2eae68"];
+    let colors = lists.iter().map(|l| hex(l.color.as_deref()));
+    ui.css.load_from_string(&format!(
+        "{STYLE}{}",
+        palette(colors.chain(smart_colors.map(String::from)))
+    ));
     let mut group = None;
     let grid = gtk::Grid::builder()
-        .row_spacing(8)
-        .column_spacing(8)
+        .row_spacing(10)
+        .column_spacing(10)
         .column_homogeneous(true)
         .build();
     let smart = [
-        (Page::Today, "Hoy", "x-office-calendar-symbolic", 1),
-        (Page::Scheduled, "Programados", "alarm-symbolic", 4),
-        (Page::All, "Todos", "view-list-bullet-symbolic", 0),
-        (Page::Completed, "Completados", "object-select-symbolic", 3),
+        (
+            Page::Today,
+            "Hoy",
+            "x-office-calendar-symbolic",
+            smart_colors[0],
+        ),
+        (
+            Page::Scheduled,
+            "Programados",
+            "alarm-symbolic",
+            smart_colors[1],
+        ),
+        (
+            Page::All,
+            "Todos",
+            "view-list-bullet-symbolic",
+            smart_colors[2],
+        ),
+        (
+            Page::Completed,
+            "Completados",
+            "object-select-symbolic",
+            smart_colors[3],
+        ),
     ];
     for (n, (page, name, icon, color)) in smart.into_iter().enumerate() {
         let card = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -332,8 +391,8 @@ fn fill_sidebar(ui: &Rc<Ui>) {
     let heading = gtk::Label::builder()
         .label("Mis listas")
         .xalign(0.0)
-        .margin_top(14)
-        .margin_bottom(4)
+        .margin_top(20)
+        .margin_bottom(8)
         .build();
     heading.add_css_class("heading");
     ui.sidebar.append(&heading);
@@ -343,8 +402,11 @@ fn fill_sidebar(ui: &Rc<Ui>) {
     rows.set_overflow(gtk::Overflow::Hidden);
     ui.sidebar.append(&rows);
     for (n, list) in lists.into_iter().enumerate() {
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        row.append(&dot("view-list-bullet-symbolic", n));
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        row.append(&dot(
+            emblem_icon(list.emblem.as_deref()),
+            &hex(list.color.as_deref()),
+        ));
         row.append(
             &gtk::Label::builder()
                 .label(&list.name)
@@ -364,7 +426,7 @@ fn fill_sidebar(ui: &Rc<Ui>) {
         row.append(&number);
         if n > 0 {
             let line = gtk::Separator::new(gtk::Orientation::Horizontal);
-            line.set_margin_start(52);
+            line.set_margin_start(58);
             rows.append(&line);
         }
         rows.append(&entry(ui, page, &row, "mine", &mut group));
@@ -406,18 +468,19 @@ pub fn window(app: &adw::Application) {
         content: gtk::ScrolledWindow::new(),
         title: adw::WindowTitle::new("Todos", ""),
         board: gtk::ToggleButton::builder().label("Tablero").build(),
+        css: gtk::CssProvider::new(),
     });
     ui.sidebar.set_margin_start(10);
     ui.sidebar.set_margin_end(10);
     ui.sidebar.set_margin_bottom(10);
-    let css = gtk::CssProvider::new();
-    css.load_from_string(STYLE);
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
             &display,
-            &css,
+            &ui.css,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
+        gtk::IconTheme::for_display(&display)
+            .add_search_path(concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/iconos"));
     }
 
     let theme_file = crate::data_dir().join("tema");
@@ -459,7 +522,7 @@ pub fn window(app: &adw::Application) {
         &gtk::ScrolledWindow::builder().child(&ui.sidebar).build(),
     ));
     let split = adw::NavigationSplitView::new();
-    split.set_min_sidebar_width(270.0);
+    split.set_min_sidebar_width(290.0);
     split.set_sidebar(Some(&adw::NavigationPage::new(&side, "Ludux")));
     split.set_content(Some(&adw::NavigationPage::new(&main, "Recordatorios")));
 
@@ -504,12 +567,14 @@ pub fn window(app: &adw::Application) {
 
     fill_sidebar(&ui);
     render(&ui);
-    adw::ApplicationWindow::builder()
+    let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Ludux")
-        .default_width(1000)
-        .default_height(680)
+        .default_width(1100)
+        .default_height(760)
         .content(&split)
-        .build()
-        .present();
+        .build();
+    window.present();
+    // sin borde de foco en «Hoy» al abrir
+    GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
 }
