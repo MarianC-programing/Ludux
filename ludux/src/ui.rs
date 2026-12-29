@@ -33,20 +33,24 @@ fn due_text(i: &Item) -> Option<String> {
 }
 
 /// Tarjeta o fila de un recordatorio.
-fn row(i: &Item, note: Option<&str>) -> gtk::Box {
-    let out = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    out.set_margin_top(6);
-    out.set_margin_bottom(6);
+fn row(i: &Item, color: usize) -> gtk::Box {
+    let out = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    out.set_margin_top(9);
+    out.set_margin_bottom(9);
     out.set_margin_start(if i.parent_id.is_some() { 36 } else { 8 });
     out.set_margin_end(8);
-    let mark = if i.completed {
-        "object-select-symbolic"
-    } else {
-        "radio-symbolic"
-    };
-    let icon = gtk::Image::from_icon_name(mark);
-    icon.set_valign(gtk::Align::Start);
-    out.append(&icon);
+    let check = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    check.add_css_class("check");
+    if i.completed {
+        check.add_css_class("done");
+        check.add_css_class(&format!("c{}", color % 6));
+        let tick = gtk::Image::from_icon_name("object-select-symbolic");
+        tick.set_pixel_size(12);
+        tick.set_hexpand(true);
+        check.append(&tick);
+    }
+    check.set_valign(gtk::Align::Start);
+    out.append(&check);
     let text = gtk::Box::new(gtk::Orientation::Vertical, 2);
     let title = gtk::Label::builder()
         .label(&i.title)
@@ -58,15 +62,8 @@ fn row(i: &Item, note: Option<&str>) -> gtk::Box {
         title.add_css_class("dim-label");
     }
     text.append(&title);
-    let detail: Vec<String> = [due_text(i), note.map(Into::into)]
-        .into_iter()
-        .flatten()
-        .collect();
-    if !detail.is_empty() {
-        let label = gtk::Label::builder()
-            .label(detail.join(" · "))
-            .xalign(0.0)
-            .build();
+    if let Some(due) = due_text(i) {
+        let label = gtk::Label::builder().label(due).xalign(0.0).build();
         label.add_css_class("dim-label");
         label.add_css_class("caption");
         text.append(&label);
@@ -88,14 +85,14 @@ fn ordered<'a>(items: &[&'a Item]) -> Vec<&'a Item> {
     out
 }
 
-fn card_list(items: &[&Item]) -> gtk::ListBox {
+fn card_list(items: &[&Item], color: usize, boxed: bool) -> gtk::ListBox {
     let list = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .valign(gtk::Align::Start)
         .build();
-    list.add_css_class("boxed-list");
+    list.add_css_class(if boxed { "boxed-list" } else { "plain" });
     for i in ordered(items) {
-        list.append(&row(i, None));
+        list.append(&row(i, color));
     }
     list
 }
@@ -110,15 +107,27 @@ fn render(ui: &Ui) {
     let shown: Vec<&Item> = items.iter().filter(|i| on_page(page, i)).collect();
 
     let current = lists.iter().find(|l| page == Page::List(l.id));
-    ui.title.set_title(match page {
+    let color_of = |id: i64| lists.iter().position(|l| l.id == id).unwrap_or(0);
+    let color = current.map_or(0, |l| color_of(l.id));
+    let title = match page {
         Page::Today => "Hoy",
         Page::Scheduled => "Programados",
         Page::All => "Todos",
         Page::Completed => "Completados",
         Page::List(_) => current.map_or("", |l| l.name.as_str()),
-    });
-    ui.title
-        .set_subtitle(&format!("{} recordatorios", shown.len()));
+    };
+    ui.title.set_title("");
+    ui.title.set_subtitle("");
+    let big = gtk::Label::builder()
+        .label(title)
+        .xalign(0.0)
+        .margin_start(24)
+        .margin_bottom(8)
+        .build();
+    big.add_css_class("bigtitle");
+    big.add_css_class(&format!("t{}", color % 6));
+    let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    frame.append(&big);
     ui.board.set_visible(current.is_some());
 
     match current {
@@ -156,19 +165,20 @@ fn render(ui: &Ui) {
                     .vexpand(true)
                     .hscrollbar_policy(gtk::PolicyType::Never)
                     .build();
-                scroll.set_child(Some(&card_list(&cards)));
+                scroll.set_child(Some(&card_list(&cards, color, true)));
                 column.append(&scroll);
                 columns.append(&column);
             }
-            ui.content.set_child(Some(&columns));
+            columns.set_vexpand(true);
+            frame.append(&columns);
         }
         _ => {
             ui.board.set_active(false);
             let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
             body.set_margin_top(12);
             body.set_margin_bottom(12);
-            body.set_margin_start(12);
-            body.set_margin_end(12);
+            body.set_margin_start(24);
+            body.set_margin_end(24);
             let heading = |text: &str| {
                 let l = gtk::Label::builder().label(text).xalign(0.0).build();
                 l.add_css_class("heading");
@@ -181,7 +191,7 @@ fn render(ui: &Ui) {
                     .filter(|i| i.section_id.is_none())
                     .collect();
                 if !loose.is_empty() {
-                    body.append(&card_list(&loose));
+                    body.append(&card_list(&loose, color, false));
                 }
                 for (id, name) in store.sections(list.id).unwrap_or_default() {
                     let mine: Vec<&Item> = shown
@@ -190,7 +200,7 @@ fn render(ui: &Ui) {
                         .filter(|i| i.section_id == Some(id))
                         .collect();
                     body.append(&heading(&name));
-                    body.append(&card_list(&mine));
+                    body.append(&card_list(&mine, color, false));
                 }
             } else {
                 for list in &lists {
@@ -200,25 +210,37 @@ fn render(ui: &Ui) {
                         .filter(|i| i.list_id == list.id)
                         .collect();
                     if !mine.is_empty() {
-                        body.append(&heading(&list.name));
-                        body.append(&card_list(&mine));
+                        let name = heading(&list.name);
+                        name.add_css_class(&format!("t{}", color_of(list.id) % 6));
+                        body.append(&name);
+                        body.append(&card_list(&mine, color_of(list.id), false));
                     }
                 }
             }
-            ui.content.set_child(Some(&body));
+            frame.append(&body);
         }
     }
+    ui.content.set_child(Some(&frame));
 }
 
 const STYLE: &str = "
-.dot { border-radius: 999px; padding: 6px; color: white; }
-.c0 { background: #7c5cd6; } .c1 { background: #3b7ddd; } .c2 { background: #e0842c; }
-.c3 { background: #2f9e6e; } .c4 { background: #d0506e; } .c5 { background: #b59a1f; }
-.smart { padding: 10px; border-radius: 14px; }
-.smart:checked { background: alpha(#7c5cd6, 0.45); }
-.count { font-size: 1.5em; font-weight: bold; }
-.mine { padding: 6px 8px; font-weight: normal; }
-.mine:checked { background: alpha(#7c5cd6, 0.45); }
+.dot { border-radius: 999px; padding: 7px; color: white; }
+.c0 { background: #7c5cd6; } .c1 { background: #2f86eb; } .c2 { background: #f08c1f; }
+.c3 { background: #2eae68; } .c4 { background: #e2486b; } .c5 { background: #d6ad12; }
+.t0 { color: #9474e8; } .t1 { color: #2f86eb; } .t2 { color: #f08c1f; }
+.t3 { color: #2eae68; } .t4 { color: #e2486b; } .t5 { color: #c49d0c; }
+.bigtitle { font-size: 2.1em; font-weight: 800; }
+.smart { padding: 10px 12px; border-radius: 14px; background: @card_bg_color; box-shadow: 0 1px 2px alpha(black, 0.12); }
+.smart:checked { background: alpha(#7c5cd6, 0.35); }
+.smart .name { font-weight: 700; opacity: 0.6; }
+.count { font-size: 1.8em; font-weight: 800; }
+.mine { padding: 9px 12px; font-weight: normal; border-radius: 0; }
+.mine:checked { background: alpha(currentColor, 0.14); }
+.group { border-radius: 14px; }
+.check { min-width: 20px; min-height: 20px; border-radius: 999px; border: 2px solid alpha(currentColor, 0.3); }
+.check.done { border-color: transparent; color: white; }
+list.plain { background: transparent; }
+list.plain > row { border-bottom: 1px solid alpha(currentColor, 0.1); }
 ";
 
 fn dot(icon: &str, color: usize) -> gtk::Image {
@@ -295,7 +317,9 @@ fn fill_sidebar(ui: &Rc<Ui>) {
         number.add_css_class("count");
         top.append(&number);
         card.append(&top);
-        card.append(&gtk::Label::builder().label(name).xalign(0.0).build());
+        let label = gtk::Label::builder().label(name).xalign(0.0).build();
+        label.add_css_class("name");
+        card.append(&label);
         grid.attach(
             &entry(ui, page, &card, "smart", &mut group),
             (n % 2) as i32,
@@ -313,6 +337,11 @@ fn fill_sidebar(ui: &Rc<Ui>) {
         .build();
     heading.add_css_class("heading");
     ui.sidebar.append(&heading);
+    let rows = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    rows.add_css_class("card");
+    rows.add_css_class("group");
+    rows.set_overflow(gtk::Overflow::Hidden);
+    ui.sidebar.append(&rows);
     for (n, list) in lists.into_iter().enumerate() {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         row.append(&dot("view-list-bullet-symbolic", n));
@@ -333,8 +362,12 @@ fn fill_sidebar(ui: &Rc<Ui>) {
         let number = gtk::Label::new(Some(&count));
         number.add_css_class("dim-label");
         row.append(&number);
-        ui.sidebar
-            .append(&entry(ui, page, &row, "mine", &mut group));
+        if n > 0 {
+            let line = gtk::Separator::new(gtk::Orientation::Horizontal);
+            line.set_margin_start(52);
+            rows.append(&line);
+        }
+        rows.append(&entry(ui, page, &row, "mine", &mut group));
     }
 }
 
@@ -387,6 +420,26 @@ pub fn window(app: &adw::Application) {
         );
     }
 
+    let theme_file = crate::data_dir().join("tema");
+    let dark = std::fs::read_to_string(&theme_file).is_ok_and(|t| t == "oscuro");
+    let scheme = |dark: bool| {
+        if dark {
+            adw::ColorScheme::ForceDark
+        } else {
+            adw::ColorScheme::ForceLight
+        }
+    };
+    adw::StyleManager::default().set_color_scheme(scheme(dark));
+    let theme = gtk::Button::from_icon_name("weather-clear-night-symbolic");
+    theme.set_tooltip_text(Some("Claro u oscuro"));
+    theme.connect_clicked(move |_| {
+        let manager = adw::StyleManager::default();
+        let dark = !manager.is_dark();
+        manager.set_color_scheme(scheme(dark));
+        if let Err(e) = std::fs::write(&theme_file, if dark { "oscuro" } else { "claro" }) {
+            eprintln!("ludux: {e}");
+        }
+    });
     let refresh = gtk::Button::from_icon_name("view-refresh-symbolic");
     refresh.set_tooltip_text(Some("Traer cambios de iCloud"));
     let header = adw::HeaderBar::builder().title_widget(&ui.title).build();
@@ -394,13 +447,14 @@ pub fn window(app: &adw::Application) {
     header.pack_end(&ui.board);
     let main = adw::ToolbarView::new();
     main.add_top_bar(&header);
+    main.add_css_class("view");
     main.set_content(Some(&ui.content));
     let side = adw::ToolbarView::new();
-    side.add_top_bar(
-        &adw::HeaderBar::builder()
-            .title_widget(&adw::WindowTitle::new("Ludux", ""))
-            .build(),
-    );
+    let side_header = adw::HeaderBar::builder()
+        .title_widget(&adw::WindowTitle::new("Ludux", ""))
+        .build();
+    side_header.pack_end(&theme);
+    side.add_top_bar(&side_header);
     side.set_content(Some(
         &gtk::ScrolledWindow::builder().child(&ui.sidebar).build(),
     ));
