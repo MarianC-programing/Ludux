@@ -1338,3 +1338,24 @@ index 45edfda..a31817b 100644
          }
          Ok(())
      }
+diff --git a/crates/icloud-api/src/reminders/write.rs b/crates/icloud-api/src/reminders/write.rs
+index 227c1a9..7410899 100644
+--- a/crates/icloud-api/src/reminders/write.rs
++++ b/crates/icloud-api/src/reminders/write.rs
+@@ -360,6 +360,8 @@ impl SyncEngine {
+         } else if let Some(d) = due {
+             let ts = str_to_ts(d).map_err(|e| Error::Reminders(e.to_string()))?;
+             fields.insert("DueDate".into(), json!({"value": ts}));
++            // str_to_ts solo conoce fechas: es un recordatorio de todo el dia
++            fields.insert("AllDay".into(), json!({"value": 1}));
+         }
+         if let Some(n) = notes {
+             let enc = encode_title(n)?;
+@@ -479,6 +481,7 @@ fn build_create_op(
+     if let Some(d) = due {
+         let ts = str_to_ts(d).map_err(|e| Error::Reminders(e.to_string()))?;
+         fields.insert("DueDate".into(), json!({"value": ts}));
++        fields.insert("AllDay".into(), json!({"value": 1}));
+     }
+     if priority != 0 {
+         fields.insert("Priority".into(), json!({"value": priority}));
