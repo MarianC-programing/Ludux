@@ -62,12 +62,24 @@ pub fn snapshot(reminders: &str, lists: &str, sections: &str) -> Result<Snapshot
     for r in reminders.as_array().ok_or("sin recordatorios")? {
         let id = text(&r["id"]);
         let (due_date, due_utc) = r["due"].as_str().map(due).unwrap_or_default();
+        // todo el dia: Apple guarda la fecha como medianoche UTC
+        let all_day = extra["allday"][uuid(&id)]
+            .as_i64()
+            .and_then(|ms| glib::DateTime::from_unix_utc(ms / 1000).ok())
+            .and_then(|d| d.format("%Y-%m-%d").ok());
+        let (due_date, due_utc) = match all_day {
+            Some(date) => (Some(date.to_string()), None),
+            None => (due_date, due_utc),
+        };
         snap.items.push(RemoteItem {
             section: extra["members"][uuid(&id)].as_str().map(Into::into),
             list: text(&r["list_ref"]),
             parent: r["parent_ref"].as_str().map(Into::into),
             title: text(&r["title"]),
             completed: r["completed"] == true,
+            notes: text(&r["notes"]),
+            priority: r["priority"].as_i64().unwrap_or(0),
+            repeat: extra["repeats"][uuid(&id)].as_str().map(Into::into),
             due_date,
             due_utc,
             id,

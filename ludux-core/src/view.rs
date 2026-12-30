@@ -22,6 +22,14 @@ pub struct Item {
     pub completed: bool,
 }
 
+/// Lo que solo se necesita al abrir un recordatorio.
+pub struct Detail {
+    pub remote_id: String,
+    pub notes: String,
+    pub priority: i64,
+    pub repeats: bool,
+}
+
 /// Copia de iCloud. Las referencias usan identificadores remotos.
 #[derive(Default)]
 pub struct Snapshot {
@@ -43,6 +51,10 @@ pub struct RemoteItem {
     pub due_date: Option<String>,
     pub due_utc: Option<i64>,
     pub completed: bool,
+    pub notes: String,
+    pub priority: i64,
+    /// «day», «week», «month» o «year»
+    pub repeat: Option<String>,
 }
 
 impl Store {
@@ -79,9 +91,9 @@ impl Store {
                 let Some(list) = lists.get(i.list.as_str()) else { continue };
                 let section = i.section.as_deref().and_then(|s| sections.get(s));
                 tx.execute(
-                    "INSERT INTO reminders (remote_id, list_id, section_id, title, due_date, due_utc, completed)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    params![i.id, list, section, i.title, i.due_date, i.due_utc, i.completed],
+                    "INSERT INTO reminders (remote_id, list_id, section_id, title, due_date, due_utc, completed, notes, priority, repeat_unit)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    params![i.id, list, section, i.title, i.due_date, i.due_utc, i.completed, i.notes, i.priority, i.repeat],
                 )?;
                 items.insert(i.id.as_str(), tx.last_insert_rowid());
             }
@@ -129,6 +141,14 @@ impl Store {
             .prepare("SELECT id, name FROM sections WHERE list_id = ?1 ORDER BY position")?;
         let rows = stmt.query_map([list], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.collect()
+    }
+
+    pub fn detail(&self, id: i64) -> Result<Detail> {
+        self.db.query_row(
+            "SELECT COALESCE(remote_id, ''), notes, priority, repeat_unit IS NOT NULL FROM reminders WHERE id = ?1",
+            [id],
+            |r| Ok(Detail { remote_id: r.get(0)?, notes: r.get(1)?, priority: r.get(2)?, repeats: r.get(3)? }),
+        )
     }
 
     pub fn items(&self) -> Result<Vec<Item>> {

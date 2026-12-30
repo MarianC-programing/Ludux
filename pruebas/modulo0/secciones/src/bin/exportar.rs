@@ -14,8 +14,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let session = load_session(&default_session_path(), SecretsBackend::Keychain)?;
     let ck = CloudKitClient::new(session, "com.apple.reminders", "Reminders")?;
     let owner = ck.get_owner_id().await?;
-    let keys = ["DisplayName", "Deleted", "List", "SectionIDsOrderingAsData", "MembershipsOfRemindersInSectionsAsData", "Color", "BadgeEmblem"];
-    let records = ck.sync_zone_changes(&mut None, &keys, Some(&["List", "ListSection"]), &owner).await?;
+    let keys = ["DisplayName", "Deleted", "List", "SectionIDsOrderingAsData", "MembershipsOfRemindersInSectionsAsData", "Reminder", "Frequency", "AllDay", "DueDate", "Color", "BadgeEmblem"];
+    let records = ck.sync_zone_changes(&mut None, &keys, Some(&["List", "ListSection", "RecurrenceRule", "Reminder"]), &owner).await?;
     let alive = |r: &&Value| r["deleted"] != true && r["fields"]["Deleted"]["value"] != 1;
 
     let mut sections = Vec::new();
@@ -49,6 +49,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    println!("{}", json!({"sections": sections, "members": members, "styles": styles}));
+    let mut repeats = Map::new();
+    for r in records.iter().filter(alive).filter(|r| r["recordType"] == "RecurrenceRule") {
+        let unit = match r["fields"]["Frequency"]["value"].as_i64() {
+            Some(0) => "day",
+            Some(2) => "month",
+            Some(3) => "year",
+            _ => "week",
+        };
+        if let Some(id) = r["fields"]["Reminder"]["value"]["recordName"].as_str() {
+            repeats.insert(id.rsplit('/').next().unwrap_or(id).into(), unit.into());
+        }
+    }
+    // la lista de icloud-cli no distingue «todo el dia»
+    let mut allday = Map::new();
+    for r in records.iter().filter(alive).filter(|r| r["recordType"] == "Reminder" && r["fields"]["AllDay"]["value"] == 1) {
+        if let (Some(id), Some(ms)) = (r["recordName"].as_str(), r["fields"]["DueDate"]["value"].as_i64()) {
+            allday.insert(id.rsplit('/').next().unwrap_or(id).into(), ms.into());
+        }
+    }
+    println!("{}", json!({"allday": allday, "repeats": repeats, "sections": sections, "members": members, "styles": styles}));
     Ok(())
 }

@@ -15,7 +15,10 @@ enum Page {
     List(i64),
 }
 
+mod detail;
+
 struct Ui {
+    panel: adw::OverlaySplitView,
     store: RefCell<Store>,
     page: Cell<Page>,
     sidebar: gtk::Box,
@@ -121,7 +124,11 @@ fn card_list(items: &[&Item], color: &str, boxed: bool) -> gtk::ListBox {
         .build();
     list.add_css_class(if boxed { "boxed-list" } else { "plain" });
     for i in ordered(items) {
-        list.append(&row(i, color));
+        // al pulsar la fila se abren sus detalles
+        let line = gtk::ListBoxRow::builder().child(&row(i, color)).build();
+        line.set_action_name(Some("win.detail"));
+        line.set_action_target_value(Some(&i.id.to_variant()));
+        list.append(&line);
     }
     list
 }
@@ -308,6 +315,7 @@ fn entry(
     let ui = ui.clone();
     button.connect_clicked(move |_| {
         ui.page.set(page);
+        ui.panel.set_show_sidebar(false);
         render(&ui);
     });
     button
@@ -493,6 +501,8 @@ fn run(argv: &[&str], done: impl FnOnce(bool) + 'static) {
 
 /// Trae iCloud y vuelve a la misma lista.
 fn reload(ui: &Rc<Ui>) {
+    // tras importar cambian los identificadores
+    ui.panel.set_show_sidebar(false);
     let keep = open_list(ui);
     busy(ui, true, "Actualizando…");
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/actualizar.sh");
@@ -565,6 +575,7 @@ pub fn window(app: &adw::Application) {
         title: adw::WindowTitle::new("Todos", ""),
         board: gtk::ToggleButton::builder().label("Tablero").build(),
         css: gtk::CssProvider::new(),
+        panel: adw::OverlaySplitView::new(),
         new: gtk::Entry::builder()
             .placeholder_text("Nuevo recordatorio (Enter para guardar)")
             .primary_icon_name("list-add-symbolic")
@@ -629,7 +640,11 @@ pub fn window(app: &adw::Application) {
     let split = adw::NavigationSplitView::new();
     split.set_min_sidebar_width(290.0);
     split.set_sidebar(Some(&adw::NavigationPage::new(&side, "Ludux")));
-    split.set_content(Some(&adw::NavigationPage::new(&main, "Recordatorios")));
+    ui.panel.set_content(Some(&main));
+    ui.panel.set_sidebar_position(gtk::PackType::End);
+    ui.panel.set_show_sidebar(false);
+    ui.panel.set_min_sidebar_width(320.0);
+    split.set_content(Some(&adw::NavigationPage::new(&ui.panel, "Recordatorios")));
 
     let state = ui.clone();
     ui.board.connect_clicked(move |button| {
@@ -658,6 +673,14 @@ pub fn window(app: &adw::Application) {
         .default_height(760)
         .content(&split)
         .build();
+    let action = gio::SimpleAction::new("detail", Some(glib::VariantTy::INT64));
+    let state = ui.clone();
+    action.connect_activate(move |_, id| {
+        if let Some(id) = id.and_then(|v| v.get::<i64>()) {
+            detail::show(&state, id);
+        }
+    });
+    window.add_action(&action);
     window.present();
     // sin borde de foco en «Hoy» al abrir
     GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
