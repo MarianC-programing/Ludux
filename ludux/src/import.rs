@@ -50,6 +50,15 @@ pub fn snapshot(reminders: &str, lists: &str, sections: &str) -> Result<Snapshot
         snap.sections
             .push((text(&s["id"]), text(&s["list"]), text(&s["name"])));
     }
+    for (list, style) in extra["styles"].as_object().into_iter().flatten() {
+        // el color llega como texto JSON
+        let color = style["color"]
+            .as_str()
+            .and_then(|c| serde_json::from_str::<Value>(c).ok())
+            .and_then(|c| c["daHexString"].as_str().map(String::from));
+        let emblem = style["emblem"].as_str().map(String::from);
+        snap.styles.push((list.clone(), color, emblem));
+    }
     for r in reminders.as_array().ok_or("sin recordatorios")? {
         let id = text(&r["id"]);
         let (due_date, due_utc) = r["due"].as_str().map(due).unwrap_or_default();

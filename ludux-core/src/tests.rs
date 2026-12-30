@@ -89,6 +89,7 @@ fn import_keeps_view_and_refuses_with_pending_changes() {
         lists: vec![("L".into(), "Lista".into())],
         sections: vec![("S".into(), "L".into(), "A".into())],
         items: vec![item("hijo", Some("padre")), item("padre", None)],
+        styles: vec![("L".into(), Some("#FF2D55".into()), Some("work4".into()))],
     };
     let mut s = Store::memory().unwrap();
     s.import(&snap).unwrap();
@@ -96,6 +97,8 @@ fn import_keeps_view_and_refuses_with_pending_changes() {
     s.set_board_view(list, true).unwrap();
     s.import(&snap).unwrap();
     assert!(s.lists().unwrap()[0].board);
+    assert_eq!(s.lists().unwrap()[0].color.as_deref(), Some("#FF2D55"));
+    assert_eq!(s.lists().unwrap()[0].emblem.as_deref(), Some("work4"));
     let items = s.items().unwrap();
     assert_eq!(items[0].parent_id, Some(items[1].id));
     s.create_list("local").unwrap();
