@@ -23,6 +23,8 @@ struct Ui {
     title: adw::WindowTitle,
     board: gtk::ToggleButton,
     css: gtk::CssProvider,
+    new: gtk::Entry,
+    refresh: gtk::Button,
 }
 
 const PURPLE: &str = "7c5cd6";
@@ -156,6 +158,7 @@ fn render(ui: &Ui) {
     let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
     frame.append(&big);
     ui.board.set_visible(current.is_some());
+    ui.new.set_visible(current.is_some());
 
     match current {
         Some(list) if list.board => {
@@ -456,6 +459,99 @@ fn on_page(page: Page, i: &Item) -> bool {
     }
 }
 
+const ICLOUD: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../pruebas/terceros/icloud-cli/target/release/icloud"
+);
+
+/// Nombre de la lista abierta, si hay una.
+fn open_list(ui: &Ui) -> Option<String> {
+    let Page::List(id) = ui.page.get() else {
+        return None;
+    };
+    let lists = ui.store.borrow().lists().ok()?;
+    lists.into_iter().find(|l| l.id == id).map(|l| l.name)
+}
+
+fn busy(ui: &Ui, on: bool, message: &str) {
+    ui.refresh.set_sensitive(!on);
+    ui.new.set_sensitive(!on);
+    ui.title.set_subtitle(message);
+}
+
+/// Ejecuta un programa sin pasar por un shell y avisa si termino bien.
+fn run(argv: &[&str], done: impl FnOnce(bool) + 'static) {
+    let argv: Vec<&std::ffi::OsStr> = argv.iter().map(std::ffi::OsStr::new).collect();
+    match gio::Subprocess::newv(&argv, gio::SubprocessFlags::NONE) {
+        Ok(process) => process.wait_check_async(gio::Cancellable::NONE, move |r| done(r.is_ok())),
+        Err(e) => {
+            eprintln!("ludux: {e}");
+            done(false);
+        }
+    }
+}
+
+/// Trae iCloud y vuelve a la misma lista.
+fn reload(ui: &Rc<Ui>) {
+    let keep = open_list(ui);
+    busy(ui, true, "Actualizando…");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/actualizar.sh");
+    let ui = ui.clone();
+    run(&["sh", script], move |ok| {
+        if !ok {
+            return busy(
+                &ui,
+                false,
+                "No se pudo actualizar: revisa la sesión de iCloud",
+            );
+        }
+        busy(&ui, false, "");
+        // los identificadores cambian al importar: buscar la lista por su nombre
+        if let Some(name) = keep {
+            let lists = ui.store.borrow().lists().unwrap_or_default();
+            let page = lists.iter().find(|l| l.name == name);
+            ui.page.set(page.map_or(Page::All, |l| Page::List(l.id)));
+        }
+        fill_sidebar(&ui);
+        render(&ui);
+        ui.new.grab_focus();
+    });
+}
+
+/// Crea el recordatorio escrito en la lista abierta.
+fn add(ui: &Rc<Ui>) {
+    let title = ui.new.text().trim().to_string();
+    let Some(list) = open_list(ui) else { return };
+    if title.is_empty() {
+        return;
+    }
+    busy(ui, true, "Guardando en iCloud…");
+    let argv = [
+        ICLOUD,
+        "reminders",
+        "--secrets",
+        "keychain",
+        "add",
+        "-l",
+        &list,
+        "--",
+        &title,
+    ];
+    let ui = ui.clone();
+    run(&argv, move |ok| {
+        if !ok {
+            // el texto se queda en la caja para no perderlo
+            return busy(
+                &ui,
+                false,
+                "No se pudo guardar. Actualiza antes de reintentar",
+            );
+        }
+        ui.new.set_text("");
+        reload(&ui);
+    });
+}
+
 pub fn window(app: &adw::Application) {
     let store = match crate::open() {
         Ok(s) => s,
@@ -469,6 +565,15 @@ pub fn window(app: &adw::Application) {
         title: adw::WindowTitle::new("Todos", ""),
         board: gtk::ToggleButton::builder().label("Tablero").build(),
         css: gtk::CssProvider::new(),
+        new: gtk::Entry::builder()
+            .placeholder_text("Nuevo recordatorio (Enter para guardar)")
+            .primary_icon_name("list-add-symbolic")
+            .margin_start(24)
+            .margin_end(24)
+            .margin_top(8)
+            .margin_bottom(12)
+            .build(),
+        refresh: gtk::Button::from_icon_name("view-refresh-symbolic"),
     });
     ui.sidebar.set_margin_start(10);
     ui.sidebar.set_margin_end(10);
@@ -503,15 +608,15 @@ pub fn window(app: &adw::Application) {
             eprintln!("ludux: {e}");
         }
     });
-    let refresh = gtk::Button::from_icon_name("view-refresh-symbolic");
-    refresh.set_tooltip_text(Some("Traer cambios de iCloud"));
+    ui.refresh.set_tooltip_text(Some("Traer cambios de iCloud"));
     let header = adw::HeaderBar::builder().title_widget(&ui.title).build();
-    header.pack_start(&refresh);
+    header.pack_start(&ui.refresh);
     header.pack_end(&ui.board);
     let main = adw::ToolbarView::new();
     main.add_top_bar(&header);
     main.add_css_class("view");
     main.set_content(Some(&ui.content));
+    main.add_bottom_bar(&ui.new);
     let side = adw::ToolbarView::new();
     let side_header = adw::HeaderBar::builder()
         .title_widget(&adw::WindowTitle::new("Ludux", ""))
@@ -540,30 +645,9 @@ pub fn window(app: &adw::Application) {
         }
     });
     let state = ui.clone();
-    refresh.connect_clicked(move |button| {
-        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/actualizar.sh");
-        let Ok(process) = gio::Subprocess::newv(
-            &["sh".as_ref(), script.as_ref()],
-            gio::SubprocessFlags::NONE,
-        ) else {
-            return state.title.set_subtitle("No se pudo actualizar");
-        };
-        button.set_sensitive(false);
-        state.title.set_subtitle("Actualizando…");
-        let (state, button) = (state.clone(), button.clone());
-        process.wait_check_async(gio::Cancellable::NONE, move |result| {
-            button.set_sensitive(true);
-            if result.is_err() {
-                return state
-                    .title
-                    .set_subtitle("Falló: quizá la sesión de iCloud caducó");
-            }
-            // los identificadores cambian al importar
-            state.page.set(Page::All);
-            fill_sidebar(&state);
-            render(&state);
-        });
-    });
+    ui.refresh.connect_clicked(move |_| reload(&state));
+    let state = ui.clone();
+    ui.new.connect_activate(move |_| add(&state));
 
     fill_sidebar(&ui);
     render(&ui);
