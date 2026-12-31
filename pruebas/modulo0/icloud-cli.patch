@@ -1339,7 +1339,7 @@ index 45edfda..a31817b 100644
          Ok(())
      }
 diff --git a/crates/icloud-api/src/reminders/write.rs b/crates/icloud-api/src/reminders/write.rs
-index 227c1a9..7410899 100644
+index 227c1a9..10aded0 100644
 --- a/crates/icloud-api/src/reminders/write.rs
 +++ b/crates/icloud-api/src/reminders/write.rs
 @@ -360,6 +360,8 @@ impl SyncEngine {
@@ -1359,3 +1359,116 @@ index 227c1a9..7410899 100644
      }
      if priority != 0 {
          fields.insert("Priority".into(), json!({"value": priority}));
+@@ -487,6 +490,12 @@ fn build_create_op(
+         let enc = encode_title(n)?;
+         fields.insert("NotesDocument".into(), json!({"value": enc}));
+     }
++    // sin ResolutionTokenMap el iPhone muestra vacio el recordatorio
++    let tokens = resolution_tokens(&fields, now);
++    fields.insert(
++        "ResolutionTokenMap".into(),
++        json!({"type": "STRING", "value": tokens}),
++    );
+     let mut record = json!({
+         "recordType": "Reminder",
+         "recordName": record_name,
+@@ -501,6 +510,34 @@ fn build_create_op(
+     }))
+ }
+ 
++/// Marca de cuando cambio cada campo; Apple cuenta los segundos desde 2001.
++fn resolution_tokens(fields: &serde_json::Map<String, Value>, now_ms: i64) -> String {
++    let modified = now_ms as f64 / 1000.0 - 978_307_200.0;
++    let replica = uuid::Uuid::new_v4().to_string().to_uppercase();
++    let map: serde_json::Map<String, Value> = [
++        "AllDay",
++        "Completed",
++        "CreationDate",
++        "DueDate",
++        "Flagged",
++        "LastModifiedDate",
++        "List",
++        "NotesDocument",
++        "ParentReminder",
++        "Priority",
++        "TitleDocument",
++    ]
++    .into_iter()
++    .filter(|name| fields.contains_key(*name))
++    .map(|name| {
++        let key = name[..1].to_lowercase() + &name[1..];
++        let token = json!({"counter": 1, "modificationTime": modified, "replicaID": replica});
++        (key, token)
++    })
++    .collect();
++    json!({ "map": map }).to_string()
++}
++
+ fn check_ck_record_errors(result: &Value) -> Result<()> {
+     crate::cloudkit::CloudKitClient::check_record_errors(result, Error::Reminders)
+ }
+@@ -557,10 +594,17 @@ mod tests {
+         assert!(fields["TitleDocumentAsset"]["value"].is_null());
+         assert!(fields["NotesDocumentAsset"]["value"].is_null());
+ 
++        let tokens: Value =
++            serde_json::from_str(fields["ResolutionTokenMap"]["value"].as_str().expect("tokens"))
++                .expect("json");
++        assert_eq!(tokens["map"]["titleDocument"]["counter"], 1);
++        assert_eq!(tokens["map"]["list"]["counter"], 1);
++        assert!(tokens["map"]["dueDate"].is_null());
++
+         let raw = base64::engine::general_purpose::STANDARD
+             .decode(fields["TitleDocument"]["value"].as_str().expect("title"))
+             .expect("base64 title");
+-        assert_eq!(raw.first(), Some(&0x78));
++        assert_eq!(raw.get(..2), Some(&[0x1f, 0x8b][..]));
+         assert_eq!(
+             crate::title_doc::extract_title(fields["TitleDocument"]["value"].as_str().unwrap()),
+             "buy milk"
+diff --git a/crates/icloud-api/src/title_doc.rs b/crates/icloud-api/src/title_doc.rs
+index 156f858..556857a 100644
+--- a/crates/icloud-api/src/title_doc.rs
++++ b/crates/icloud-api/src/title_doc.rs
+@@ -1,7 +1,7 @@
+-//! CRDT TitleDocument encoding for Reminders (protobuf wire, zlib, base64).
++//! CRDT TitleDocument encoding for Reminders (protobuf wire, gzip, base64).
+ //! Ported from [icloud-reminders-cli/internal/utils](https://github.com/tarekbecker/icloud-reminders-cli).
+ 
+-use flate2::write::ZlibEncoder;
++use flate2::write::GzEncoder;
+ use flate2::Compression;
+ use std::io::Write;
+ 
+@@ -43,7 +43,7 @@ pub(crate) fn position(replica: u64, offset: i64) -> Vec<u8> {
+     out
+ }
+ 
+-/// Encode plain title text as Apple's zlib+base64 TitleDocument payload.
++/// Encode plain title text as Apple's gzip+base64 TitleDocument payload.
+ pub fn encode_title(title: &str) -> crate::Result<String> {
+     let title_bytes = title.as_bytes();
+     let char_len = title.chars().count() as u64;
+@@ -98,9 +98,10 @@ pub fn encode_title(title: &str) -> crate::Result<String> {
+     outer.extend_from_slice(&field_varint(1, 0));
+     outer.extend_from_slice(&field_bytes(2, &document));
+ 
+-    let mut zlib = ZlibEncoder::new(Vec::new(), Compression::default());
+-    zlib.write_all(&outer)?;
+-    let compressed = zlib.finish()?;
++    // el iPhone muestra vacio un TitleDocument en zlib: Apple escribe gzip
++    let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
++    gzip.write_all(&outer)?;
++    let compressed = gzip.finish()?;
+     Ok(base64::Engine::encode(
+         &base64::engine::general_purpose::STANDARD,
+         &compressed,
+@@ -329,7 +330,7 @@ mod tests {
+             .decode(enc)
+             .expect("base64");
+ 
+-        assert_eq!(raw.first(), Some(&0x78));
++        assert_eq!(raw.get(..2), Some(&[0x1f, 0x8b][..]));
+     }
+ 
+     #[test]
