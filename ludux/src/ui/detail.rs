@@ -1,41 +1,14 @@
 //! Panel de detalles de un recordatorio.
-use super::{busy, due_text, reload, run, Ui, ICLOUD};
+use super::write::{self, edits, priority_index, Fields};
+use super::{busy, due_text, reload, run_all, Ui, ICLOUD};
 use adw::prelude::*;
 use gtk::glib;
 use std::rc::Rc;
 
-const PRIORITIES: [(&str, &str); 4] = [
-    ("Ninguna", "none"),
-    ("Baja", "low"),
-    ("Media", "medium"),
-    ("Alta", "high"),
-];
-
-/// Apple usa 0 ninguna, 1 alta, 5 media y 9 baja.
-fn priority_index(value: i64) -> u32 {
-    match value {
-        0 => 0,
-        1..=4 => 3,
-        5 => 2,
-        _ => 1,
-    }
-}
-
-fn valid_date(text: &str) -> bool {
-    let parts: Vec<&str> = text.split('-').collect();
-    let [y, m, d] = parts.as_slice() else {
-        return false;
-    };
-    match (y.parse(), m.parse(), d.parse()) {
-        (Ok(y), Ok(m), Ok(d)) if parts[0].len() == 4 => {
-            glib::DateTime::from_local(y, m, d, 0, 0, 0.0).is_ok()
-        }
-        _ => false,
-    }
-}
+const PRIORITIES: [&str; 4] = ["Ninguna", "Baja", "Media", "Alta"];
 
 pub(super) fn show(ui: &Rc<Ui>, id: i64) {
-    let (item, detail, place, children) = {
+    let (item, detail, place, children, writable) = {
         let store = ui.store.borrow();
         let (Ok(items), Ok(detail), Ok(lists)) = (store.items(), store.detail(id), store.lists())
         else {
@@ -53,6 +26,7 @@ pub(super) fn show(ui: &Rc<Ui>, id: i64) {
             .iter()
             .find(|l| l.id == item.list_id)
             .map_or_else(String::new, |l| l.name.clone());
+        let writable = write::writable(&place);
         let section = store
             .sections(item.list_id)
             .unwrap_or_default()
@@ -61,7 +35,7 @@ pub(super) fn show(ui: &Rc<Ui>, id: i64) {
         if let Some((_, name)) = section {
             place = format!("{place} · {name}");
         }
-        (item, detail, place, children)
+        (item, detail, place, children, writable)
     };
 
     let title = adw::EntryRow::builder()
@@ -83,14 +57,14 @@ pub(super) fn show(ui: &Rc<Ui>, id: i64) {
     notes_box.add_css_class("card");
 
     // la biblioteca solo escribe fechas sin hora
-    let old_date = item.due_date.clone().unwrap_or_default();
+    let old_date = write::shown_date(item.due_date.as_deref(), item.due_utc);
     let date = adw::EntryRow::builder()
         .title("Fecha (AAAA-MM-DD)")
         .text(&old_date)
         .build();
     let priority = adw::ComboRow::builder()
         .title("Prioridad")
-        .model(&gtk::StringList::new(&PRIORITIES.map(|p| p.0)))
+        .model(&gtk::StringList::new(&PRIORITIES))
         .selected(priority_index(detail.priority))
         .build();
     let done = adw::SwitchRow::builder()
@@ -154,6 +128,15 @@ pub(super) fn show(ui: &Rc<Ui>, id: i64) {
     body.append(&second);
     body.append(&info);
     body.append(&save);
+    if !writable {
+        save.set_sensitive(false);
+        let hint = gtk::Label::builder()
+            .label("Candado puesto: solo se guarda en las listas de prueba")
+            .wrap(true)
+            .build();
+        hint.add_css_class("dim-label");
+        body.append(&hint);
+    }
 
     let close = gtk::Button::from_icon_name("window-close-symbolic");
     let header = adw::HeaderBar::builder()
@@ -167,68 +150,59 @@ pub(super) fn show(ui: &Rc<Ui>, id: i64) {
     let panel = ui.panel.clone();
     close.connect_clicked(move |_| panel.set_show_sidebar(false));
 
+    let old = Fields {
+        title: item.title.clone(),
+        notes: detail.notes.clone(),
+        date: old_date,
+        priority: priority_index(detail.priority),
+        done: item.completed,
+    };
     let ui_save = ui.clone();
     save.connect_clicked(move |button| {
         let ui = ui_save.clone();
-        // solo se envia lo que cambio
-        let mut changes = Vec::new();
-        let new_title = title.text().trim().to_string();
-        if !new_title.is_empty() && new_title != item.title {
-            changes.push(format!("--title={new_title}"));
-        }
         let buffer = notes.buffer();
-        let new_notes = buffer
-            .text(&buffer.start_iter(), &buffer.end_iter(), false)
-            .to_string();
-        if new_notes != detail.notes {
-            changes.push(format!("--notes={new_notes}"));
-        }
-        let new_date = date.text().trim().to_string();
-        if new_date != old_date {
-            if new_date.is_empty() {
-                changes.push("--clear-due".into());
-            } else if valid_date(&new_date) {
-                changes.push(format!("--due={new_date}"));
-            } else {
-                return ui.title.set_subtitle("Fecha no válida: usa AAAA-MM-DD");
-            }
-        }
-        if priority.selected() != priority_index(detail.priority) {
-            changes.push(format!(
-                "--priority={}",
-                PRIORITIES[priority.selected() as usize].1
-            ));
-        }
-        if done.is_active() != item.completed {
-            changes.push(
-                if done.is_active() {
-                    "--complete"
-                } else {
-                    "--incomplete"
-                }
+        let new = Fields {
+            title: title.text().into(),
+            notes: buffer
+                .text(&buffer.start_iter(), &buffer.end_iter(), false)
                 .into(),
-            );
-        }
+            date: date.text().into(),
+            priority: priority.selected(),
+            done: done.is_active(),
+        };
+        let changes = match edits(&old, &new) {
+            Ok(changes) => changes,
+            Err(message) => return ui.title.set_subtitle(message),
+        };
         if changes.is_empty() {
             return ui.panel.set_show_sidebar(false);
         }
         let uuid = detail.remote_id.rsplit('/').next().unwrap_or_default();
-        let mut argv = vec![ICLOUD, "reminders", "--secrets", "keychain", "edit", uuid];
-        argv.extend(changes.iter().map(String::as_str));
+        let base = [ICLOUD, "reminders", "--secrets", "keychain", "edit", uuid];
+        let calls: Vec<Vec<String>> = changes
+            .into_iter()
+            .map(|flags| base.map(String::from).into_iter().chain(flags).collect())
+            .collect();
+        let total = calls.len();
         busy(&ui, true, "Guardando en iCloud…");
         button.set_sensitive(false);
         let button = button.clone();
-        run(&argv, move |ok| {
-            if !ok {
+        run_all(
+            calls,
+            0,
+            Box::new(move |saved| {
+                if saved == total {
+                    return reload(&ui);
+                }
                 button.set_sensitive(true);
-                return busy(
-                    &ui,
-                    false,
-                    "No se pudo guardar. Actualiza antes de reintentar",
-                );
-            }
-            reload(&ui);
-        });
+                let message = if saved == 0 {
+                    "No se pudo guardar. Actualiza antes de reintentar"
+                } else {
+                    "Se guardó solo una parte. Actualiza antes de reintentar"
+                };
+                busy(&ui, false, message);
+            }),
+        );
     });
 
     ui.panel.set_sidebar(Some(&view));

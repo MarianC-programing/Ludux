@@ -16,6 +16,7 @@ enum Page {
 }
 
 mod detail;
+mod write;
 
 struct Ui {
     panel: adw::OverlaySplitView,
@@ -165,7 +166,8 @@ fn render(ui: &Ui) {
     let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
     frame.append(&big);
     ui.board.set_visible(current.is_some());
-    ui.new.set_visible(current.is_some());
+    ui.new
+        .set_visible(current.is_some_and(|l| write::writable(&l.name)));
 
     match current {
         Some(list) if list.board => {
@@ -499,6 +501,23 @@ fn run(argv: &[&str], done: impl FnOnce(bool) + 'static) {
     }
 }
 
+/// Ejecuta las llamadas una tras otra y para en la primera que falle.
+/// Devuelve cuántas salieron bien.
+fn run_all(mut calls: Vec<Vec<String>>, ok_before: usize, done: Box<dyn FnOnce(usize)>) {
+    if calls.is_empty() {
+        return done(ok_before);
+    }
+    let call = calls.remove(0);
+    let argv: Vec<&str> = call.iter().map(String::as_str).collect();
+    run(&argv, move |ok| {
+        if ok {
+            run_all(calls, ok_before + 1, done);
+        } else {
+            done(ok_before);
+        }
+    });
+}
+
 /// Trae iCloud y vuelve a la misma lista.
 fn reload(ui: &Rc<Ui>) {
     // tras importar cambian los identificadores
@@ -532,7 +551,7 @@ fn reload(ui: &Rc<Ui>) {
 fn add(ui: &Rc<Ui>) {
     let title = ui.new.text().trim().to_string();
     let Some(list) = open_list(ui) else { return };
-    if title.is_empty() {
+    if title.is_empty() || !write::writable(&list) {
         return;
     }
     busy(ui, true, "Guardando en iCloud…");
